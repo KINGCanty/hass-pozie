@@ -270,8 +270,15 @@ class WyBotVacuum(StateVacuumEntity, CoordinatorEntity[WyBotCoordinator]):
         ):
             return VacuumActivity.RETURNING
 
-        # Check if returning via Dock DP (fallback for legacy behavior)
-        if dock_status is not None and dock_status.status == DockStatus.RETURNING:
+        # Check if returning via Dock DP (fallback for legacy behavior).
+        # DP 11 is a command echo: after a return_to_base it can stay on
+        # RETURNING through the next clean, so ignore it once a new clean
+        # has started since it last changed (see _new_clean_since_return).
+        if (
+            dock_status is not None
+            and dock_status.status == DockStatus.RETURNING
+            and not self._new_clean_since_return()
+        ):
             return VacuumActivity.RETURNING
 
         if is_f1 and cleaning_status is not None:
@@ -304,6 +311,34 @@ class WyBotVacuum(StateVacuumEntity, CoordinatorEntity[WyBotCoordinator]):
             return VacuumActivity.DOCKED
 
         return None
+
+    def _new_clean_since_return(self) -> bool:
+        """Return True if a clean started after DP 11 last changed.
+
+        Either signal counts: the cleaning status (DP 0) changed to
+        cleaning/starting, or the robot left its dock (DP 213 changed to
+        undocked), after the RETURNING flag was last set. Without change
+        times (e.g. just after a restart) the flag is trusted as before.
+        """
+        returned_at = self.coordinator.get_dp_changed_at(self._data, Dock)
+        if returned_at is None:
+            return False
+        cleaning_status = self.coordinator.get_dp(self._data, CleaningStatus)
+        if cleaning_status is not None and cleaning_status.status in (
+            CleaningStatusMode.CLEANING,
+            CleaningStatusMode.STARTING,
+        ):
+            status_at = self.coordinator.get_dp_changed_at(self._data, CleaningStatus)
+            if status_at is not None and status_at > returned_at:
+                return True
+        dock_connection = self.coordinator.get_dp(self._data, DockConnectionStatus)
+        if dock_connection is not None and not dock_connection.is_docked:
+            left_at = self.coordinator.get_dp_changed_at(
+                self._data, DockConnectionStatus
+            )
+            if left_at is not None and left_at > returned_at:
+                return True
+        return False
 
     @property
     def fan_speed_list(self) -> list[str]:
@@ -377,4 +412,7 @@ class WyBotVacuum(StateVacuumEntity, CoordinatorEntity[WyBotCoordinator]):
     async def async_return_to_base(self, **kwargs: Any) -> None:
         """Return the vacuum cleaner to the dock."""
         await self._async_send_command(Dock(status=DockStatus.RETURNING))
+        if self._data:
+            # The echo may repeat an old RETURNING value, so mark it fresh.
+            self.coordinator.note_dp_changed(self._data, Dock.id)
 

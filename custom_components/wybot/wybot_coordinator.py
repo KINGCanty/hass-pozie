@@ -90,6 +90,9 @@ class WyBotCoordinator(DataUpdateCoordinator):
     # When each DP was last reported, per device: device_id -> dp id -> time.monotonic()
     _dp_reported_at: dict[str, dict[str, float]]
 
+    # When each DP last changed value, per device: device_id -> dp id -> time.monotonic()
+    _dp_changed_at: dict[str, dict[str, float]]
+
     # Track last BLE poll time
     _last_ble_poll: dict[str, datetime]  # device_id -> last BLE poll time
 
@@ -130,6 +133,7 @@ class WyBotCoordinator(DataUpdateCoordinator):
         # Initialize data tracking
         self._last_mqtt_data = {}
         self._dp_reported_at = {}
+        self._dp_changed_at = {}
         self._last_ble_poll = {}
         self._data_source = {}
         self._ble_available = {}
@@ -214,11 +218,35 @@ class WyBotCoordinator(DataUpdateCoordinator):
         _LOGGER.debug("Recorded MQTT data received from device %s", device_id)
 
     def _record_dps_reported(self, device_id: str, dps: dict[str, Any]) -> None:
-        """Remember when each of ``dps`` was last reported by ``device_id``."""
+        """Remember when each of ``dps`` was last reported by ``device_id``.
+
+        Also remembers when each DP last changed value. Call this before the
+        incoming DPs are merged, so the device's current DPs are the previous
+        values.
+        """
         now = time.monotonic()
         reported = self._dp_reported_at.setdefault(device_id, {})
-        for dp_id in dps:
-            reported[str(dp_id)] = now
+        changed = self._dp_changed_at.setdefault(device_id, {})
+        previous = self._current_dps(device_id)
+        for dp_id, dp in dps.items():
+            key = str(dp_id)
+            reported[key] = now
+            old = previous.get(key)
+            if old is None or getattr(old, "data", None) != getattr(dp, "data", None):
+                changed[key] = now
+
+    def _current_dps(self, device_id: str) -> dict[str, Any]:
+        """Return the DPs currently held for ``device_id`` (robot or dock)."""
+        if not self.data:
+            return {}
+        group = self.get_group(device_id)
+        if group is None:
+            return {}
+        if group.docker is not None and group.docker.docker_id == device_id:
+            return {str(k): v for k, v in group.docker.dps.items()}
+        if group.device is not None:
+            return {str(k): v for k, v in group.device.dps.items()}
+        return {}
 
     def get_dp(self, group: Group | None, cls: type[_DP]) -> _DP | None:
         """Return the freshest copy of a DP across the robot and its dock.
@@ -232,23 +260,54 @@ class WyBotCoordinator(DataUpdateCoordinator):
         when it was reported more recently than the robot's; otherwise this
         behaves exactly like ``Group.get_dp``.
         """
+        picked = self._pick_dp(group, cls)
+        return picked[2] if picked is not None else None
+
+    def get_dp_changed_at(self, group: Group | None, cls: type[GenericDP]) -> float | None:
+        """Return when the copy ``get_dp`` picks last changed value (monotonic).
+
+        ``None`` when the DP is missing or no change has been seen since
+        Home Assistant started.
+        """
+        picked = self._pick_dp(group, cls)
+        if picked is None:
+            return None
+        device_id, dp_id, _ = picked
+        return self._dp_changed_at.get(device_id, {}).get(dp_id)
+
+    def note_dp_changed(self, group: Group, dp_id: int) -> None:
+        """Record that DP ``dp_id`` just changed on both halves of ``group``.
+
+        Used when Home Assistant sends a command whose echo may carry the
+        same value as before (so it would not register as a change).
+        """
+        now = time.monotonic()
+        for device_id in (
+            group.device.device_id if group.device else None,
+            group.docker.docker_id if group.docker else None,
+        ):
+            if device_id:
+                self._dp_changed_at.setdefault(device_id, {})[str(dp_id)] = now
+
+    def _pick_dp(
+        self, group: Group | None, cls: type[_DP]
+    ) -> tuple[str, str, _DP] | None:
+        """Return (device id, dp id, dp) of the freshest copy of ``cls``."""
         if group is None:
             return None
         robot = self._find_dp(group.device.dps if group.device else None, cls)
         dock = self._find_dp(group.docker.dps if group.docker else None, cls)
+        robot_id = group.device.device_id if group.device else ""
+        dock_id = group.docker.docker_id if group.docker else ""
         if dock is None:
-            return robot[1] if robot is not None else None
+            return (robot_id, *robot) if robot is not None else None
         if robot is None:
-            return dock[1]
-        robot_at = self._dp_reported_at.get(group.device.device_id, {}).get(robot[0])
-        dock_at = (
-            self._dp_reported_at.get(group.docker.docker_id, {}).get(dock[0])
-            if group.docker
-            else None
-        )
+            return (dock_id, *dock)
+        robot_at = self._dp_reported_at.get(robot_id, {}).get(robot[0])
+        dock_at = self._dp_reported_at.get(dock_id, {}).get(dock[0])
         if dock_at is not None and (robot_at is None or dock_at > robot_at):
-            return dock[1]
-        return robot[1]
+            return (dock_id, *dock)
+        return (robot_id, *robot)
 
     @staticmethod
     def _find_dp(dps: dict[str, Any] | None, cls: type[_DP]) -> tuple[str, _DP] | None:
