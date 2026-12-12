@@ -130,7 +130,7 @@ class WyBotVacuum(StateVacuumEntity, CoordinatorEntity[WyBotCoordinator]):
         # Track charging state changes
         current_charging_state = None
         if self._data:
-            battery = self._data.get_dp(Battery)
+            battery = self.coordinator.get_dp(self._data, Battery)
             if battery is not None:
                 current_charging_state = battery.charge_state
         previous_charging_state = self._last_charging_state
@@ -233,10 +233,10 @@ class WyBotVacuum(StateVacuumEntity, CoordinatorEntity[WyBotCoordinator]):
         """Return the state of the device."""
         if not self._data:
             return None
-        battery = self._data.get_dp(Battery)
-        cleaning_status = self._data.get_dp(CleaningStatus)
-        dock_status = self._data.get_dp(Dock)
-        dock_connection = self._data.get_dp(DockConnectionStatus)
+        battery = self.coordinator.get_dp(self._data, Battery)
+        cleaning_status = self.coordinator.get_dp(self._data, CleaningStatus)
+        dock_status = self.coordinator.get_dp(self._data, Dock)
+        dock_connection = self.coordinator.get_dp(self._data, DockConnectionStatus)
 
         # The F1 has no dock but still reports DP 11 = DOCKED while it is out
         # skimming, so on that model the cleaning status has to win. DS20
@@ -317,7 +317,7 @@ class WyBotVacuum(StateVacuumEntity, CoordinatorEntity[WyBotCoordinator]):
         """Return the fan speed of the vacuum cleaner."""
         if not self._data:
             return None
-        fan_speed = self._data.get_dp(CleaningMode)
+        fan_speed = self.coordinator.get_dp(self._data, CleaningMode)
         if fan_speed is None or fan_speed.data is None:
             return None
         mode = fan_speed.cleaning_mode

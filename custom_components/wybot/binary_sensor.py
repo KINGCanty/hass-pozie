@@ -162,7 +162,7 @@ class WyBotRobotChargingBinarySensor(WyBotBinarySensorBase):
         """Return True if the robot is charging."""
         if not self._data:
             return None
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is None:
             return None
         return battery.charge_state == BatteryState.CHARGING
@@ -172,7 +172,7 @@ class WyBotRobotChargingBinarySensor(WyBotBinarySensorBase):
         """Return additional state attributes."""
         attrs: dict[str, Any] = {}
         if self._data:
-            battery = self._data.get_dp(Battery)
+            battery = self.coordinator.get_dp(self._data, Battery)
             if battery is not None:
                 attrs["charge_state"] = battery.charge_state.name
                 attrs["is_fully_charged"] = (
@@ -241,11 +241,11 @@ class WyBotDockChargingBinarySensor(WyBotDockBinarySensorBase):
         if not self._data:
             return None
         # DS20 dock: uses DP 222 (SolarStatus)
-        solar_status = self._data.get_dp(SolarStatus)
+        solar_status = self.coordinator.get_dp(self._data, SolarStatus)
         if solar_status is not None:
             return solar_status.is_charging
         # F1 fallback: DP 50 charge_state == CHARGING means solar is active
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is not None:
             return battery.charge_state == BatteryState.CHARGING
         return None
@@ -256,12 +256,12 @@ class WyBotDockChargingBinarySensor(WyBotDockBinarySensorBase):
         attrs: dict[str, Any] = {}
         if self._data:
             # Add dock connection status
-            dock_status = self._data.get_dp(DockConnectionStatus)
+            dock_status = self.coordinator.get_dp(self._data, DockConnectionStatus)
             if dock_status is not None:
                 attrs["is_docked"] = dock_status.is_docked
 
             # Add solar status raw value
-            solar_status = self._data.get_dp(SolarStatus)
+            solar_status = self.coordinator.get_dp(self._data, SolarStatus)
             if solar_status is not None:
                 attrs["raw_value"] = solar_status.data
         return attrs
@@ -295,7 +295,7 @@ class WyBotFullyChargedBinarySensor(WyBotBinarySensorBase):
         """Return True when the battery reports a completed charge."""
         if not self._data:
             return None
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is None:
             return None
         return battery.charge_state == BatteryState.CHARGED
@@ -305,7 +305,7 @@ class WyBotFullyChargedBinarySensor(WyBotBinarySensorBase):
         """Return additional state attributes."""
         if not self._data:
             return {}
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is None:
             return {}
         attrs: dict[str, Any] = {"charge_state": battery.charge_state.name}

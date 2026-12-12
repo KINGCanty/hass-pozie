@@ -156,7 +156,7 @@ class WyBotF1AutoRunSwitch(WyBotSwitchBase):
         """Return whether auto-run is enabled."""
         if not self._data:
             return None
-        auto_run = self._data.get_dp(AutoRunMode)
+        auto_run = self.coordinator.get_dp(self._data, AutoRunMode)
         if auto_run is None or auto_run.data is None:
             return None
         return auto_run.is_enabled

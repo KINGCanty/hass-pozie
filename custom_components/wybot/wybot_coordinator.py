@@ -2,7 +2,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
 import time
-from typing import Any
+from typing import Any, TypeVar
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.core import HomeAssistant
@@ -31,6 +31,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_DP = TypeVar("_DP", bound=GenericDP)
 
 # Retry configuration
 MAX_HTTP_RETRIES = 3
@@ -85,6 +87,9 @@ class WyBotCoordinator(DataUpdateCoordinator):
     # Track last MQTT data received
     _last_mqtt_data: dict[str, datetime]  # device_id -> last MQTT data time
 
+    # When each DP was last reported, per device: device_id -> dp id -> time.monotonic()
+    _dp_reported_at: dict[str, dict[str, float]]
+
     # Track last BLE poll time
     _last_ble_poll: dict[str, datetime]  # device_id -> last BLE poll time
 
@@ -124,6 +129,7 @@ class WyBotCoordinator(DataUpdateCoordinator):
 
         # Initialize data tracking
         self._last_mqtt_data = {}
+        self._dp_reported_at = {}
         self._last_ble_poll = {}
         self._data_source = {}
         self._ble_available = {}
@@ -207,6 +213,53 @@ class WyBotCoordinator(DataUpdateCoordinator):
         self._data_source[device_id] = "mqtt"
         _LOGGER.debug("Recorded MQTT data received from device %s", device_id)
 
+    def _record_dps_reported(self, device_id: str, dps: dict[str, Any]) -> None:
+        """Remember when each of ``dps`` was last reported by ``device_id``."""
+        now = time.monotonic()
+        reported = self._dp_reported_at.setdefault(device_id, {})
+        for dp_id in dps:
+            reported[str(dp_id)] = now
+
+    def get_dp(self, group: Group | None, cls: type[_DP]) -> _DP | None:
+        """Return the freshest copy of a DP across the robot and its dock.
+
+        The robot and its dock report several DPs under the same ids (battery
+        DP 50, status DP 0, ...). ``Group.get_dp`` always returns the robot's
+        copy when it has one, but a cordless robot drops offline underwater
+        and its last values stay cached, so they would mask the live copies
+        the dock keeps relaying for the whole clean (vacuum stuck "docked",
+        battery stuck at its pre-clean level). The dock's copy is used only
+        when it was reported more recently than the robot's; otherwise this
+        behaves exactly like ``Group.get_dp``.
+        """
+        if group is None:
+            return None
+        robot = self._find_dp(group.device.dps if group.device else None, cls)
+        dock = self._find_dp(group.docker.dps if group.docker else None, cls)
+        if dock is None:
+            return robot[1] if robot is not None else None
+        if robot is None:
+            return dock[1]
+        robot_at = self._dp_reported_at.get(group.device.device_id, {}).get(robot[0])
+        dock_at = (
+            self._dp_reported_at.get(group.docker.docker_id, {}).get(dock[0])
+            if group.docker
+            else None
+        )
+        if dock_at is not None and (robot_at is None or dock_at > robot_at):
+            return dock[1]
+        return robot[1]
+
+    @staticmethod
+    def _find_dp(dps: dict[str, Any] | None, cls: type[_DP]) -> tuple[str, _DP] | None:
+        """Return the (id, dp) of the first DP of type ``cls`` in ``dps``."""
+        if not dps:
+            return None
+        for dp_id, dp in dps.items():
+            if isinstance(dp, cls):
+                return str(dp_id), dp
+        return None
+
     def get_last_ble_communication(self, device_id: str) -> datetime | None:
         """Get the last successful BLE communication time for a device.
 
@@ -285,6 +338,7 @@ class WyBotCoordinator(DataUpdateCoordinator):
         cmd_data: dict[str, Any] = {"cmd": 5, "ts": 0, "dp": dps}
         command = Command(**cmd_data)
         dp_dict: dict[str, Any] = command.get_dps_as_keyed_dict()
+        self._record_dps_reported(device_id, dp_dict)
 
         if group.docker and group.docker.docker_id == device_id:
             group.docker.dps = {**group.docker.dps, **dp_dict}
@@ -652,6 +706,7 @@ class WyBotCoordinator(DataUpdateCoordinator):
         if group is None:
             return
         incoming_dps: dict[str, Any] = command.get_dps_as_keyed_dict()
+        self._record_dps_reported(deviceId, incoming_dps)
         if group.docker is not None and group.docker.docker_id == deviceId:
             group.docker.dps = {**group.docker.dps, **incoming_dps}
             _LOGGER.debug("Updated docker %s DPs from %s", deviceId, source)

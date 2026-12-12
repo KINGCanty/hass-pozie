@@ -277,7 +277,7 @@ class WyBotRobotBatterySensor(WyBotSensorBase):
         """
         if not self._data:
             return None
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is None:
             return None
         return battery.robot_battery_level
@@ -307,11 +307,11 @@ class WyBotSolarDockBatterySensor(WyBotDockSensorBase):
         if not self._data:
             return None
         # DS20 dock: uses DP 221
-        dock_battery = self._data.get_dp(SolarDockBattery)
+        dock_battery = self.coordinator.get_dp(self._data, SolarDockBattery)
         if dock_battery is not None:
             return dock_battery.battery_level
         # F1 fallback: DP 50 has 3 bytes [charge_state][solar_battery%][robot_battery%]
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is not None and battery.data and len(battery.data) >= 6:
             # Middle byte (hex chars 2-3) is the solar/integrated battery %
             try:
@@ -352,7 +352,7 @@ class WyBotWorkingTimeSensor(WyBotDockSensorBase):
         """Return the total working time in seconds."""
         if not self._data:
             return None
-        working_time = self._data.get_dp(WorkingTime)
+        working_time = self.coordinator.get_dp(self._data, WorkingTime)
         if working_time is None:
             return None
         return working_time.seconds
@@ -380,7 +380,7 @@ class WyBotDockTypeSensor(WyBotDockSensorBase):
         """Return the dock type."""
         if not self._data:
             return None
-        dock_info = self._data.get_dp(DockInfo)
+        dock_info = self.coordinator.get_dp(self._data, DockInfo)
         if dock_info is None:
             return None
         if dock_info.is_solar_dock:
@@ -392,7 +392,7 @@ class WyBotDockTypeSensor(WyBotDockSensorBase):
         """Return additional state attributes."""
         attrs: dict[str, Any] = {}
         if self._data:
-            dock_info = self._data.get_dp(DockInfo)
+            dock_info = self.coordinator.get_dp(self._data, DockInfo)
             if dock_info is not None:
                 attrs["raw_value"] = dock_info.data
                 attrs["is_solar_dock"] = dock_info.is_solar_dock
@@ -565,7 +565,7 @@ class WyBotF1SolarBatterySensor(WyBotSensorBase):
         """Return the F1 integrated solar battery level as percentage."""
         if not self._data:
             return None
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is None:
             return None
         return battery.solar_battery_level
@@ -575,7 +575,7 @@ class WyBotF1SolarBatterySensor(WyBotSensorBase):
         """Return additional state attributes."""
         if not self._data:
             return {}
-        battery = self._data.get_dp(Battery)
+        battery = self.coordinator.get_dp(self._data, Battery)
         if battery is None:
             return {}
         return {"charge_state": battery.charge_state.name}
@@ -768,7 +768,7 @@ class WyBotF1CleaningModeSensor(WyBotSensorBase):
         """Return the current cleaning mode."""
         if not self._data:
             return None
-        mode_dp = self._data.get_dp(CleaningMode)
+        mode_dp = self.coordinator.get_dp(self._data, CleaningMode)
         if mode_dp is None or mode_dp.data is None:
             return None
         return mode_dp.cleaning_mode
@@ -804,7 +804,7 @@ class WyBotF1HeavyDirtSensor(WyBotSensorBase):
         """Return whether heavy dirt mode is engaged."""
         if not self._data:
             return None
-        dp = self._data.get_dp(HeavyDirtMode)
+        dp = self.coordinator.get_dp(self._data, HeavyDirtMode)
         if dp is None or dp.data is None:
             return None
         return "Enabled" if dp.is_enabled else "Disabled"
@@ -896,7 +896,7 @@ class WyBotF1PhSensor(WyBotSensorBase):
         """Return the pH reading from the electrode."""
         if not self._data:
             return None
-        ph_data = self._data.get_dp(PhData)
+        ph_data = self.coordinator.get_dp(self._data, PhData)
         if ph_data is None:
             return None
         return ph_data.ph_value
@@ -906,7 +906,7 @@ class WyBotF1PhSensor(WyBotSensorBase):
         """Return the electrode temperature alongside the pH reading."""
         if not self._data:
             return {}
-        ph_data = self._data.get_dp(PhData)
+        ph_data = self.coordinator.get_dp(self._data, PhData)
         if ph_data is None or ph_data.temperature is None:
             return {}
         return {"electrode_temperature": ph_data.temperature}
